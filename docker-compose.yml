@@ -1,0 +1,91 @@
+version: '3.8'
+
+services:
+  region-a:
+    build:
+      context: ./regions
+    container_name: region-a
+    environment:
+      - REGION_NAME=us-east-1
+      - REGION_ID=A
+      - REGION_COLOR=#00f5ff
+      - PORT=5001
+    ports:
+      - "5001:5001"
+    networks:
+      - cloudnet
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5001/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 2
+
+  region-b:
+    build:
+      context: ./regions
+    container_name: region-b
+    environment:
+      - REGION_NAME=eu-west-2
+      - REGION_ID=B
+      - REGION_COLOR=#ff6b35
+      - PORT=5002
+    ports:
+      - "5002:5002"
+    networks:
+      - cloudnet
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5002/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 2
+
+  region-c:
+    build:
+      context: ./regions
+    container_name: region-c
+    environment:
+      - REGION_NAME=ap-southeast-1
+      - REGION_ID=C
+      - REGION_COLOR=#39ff14
+      - PORT=5003
+    ports:
+      - "5003:5003"
+    networks:
+      - cloudnet
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5003/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 2
+
+  loadbalancer:
+    build:
+      context: ./loadbalancer
+    container_name: loadbalancer
+    ports:
+      - "8080:8080"
+    depends_on:
+      - region-a
+      - region-b
+      - region-c
+    networks:
+      - cloudnet
+    environment:
+      - REGION_A_URL=http://region-a:5001
+      - REGION_B_URL=http://region-b:5002
+      - REGION_C_URL=http://region-c:5003
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: frontend
+    ports:
+      - "3000:3000"
+    networks:
+      - cloudnet
+    depends_on:
+      - loadbalancer
+
+networks:
+  cloudnet:
+    driver: bridge

@@ -1,0 +1,1149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CLOUD INFRASTRUCTURE MONITOR — LIVE</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #020408;
+    --panel: #060d15;
+    --border: #0a2040;
+    --cyan: #00f5ff;
+    --orange: #ff6b35;
+    --green: #39ff14;
+    --red: #ff0033;
+    --yellow: #ffcc00;
+    --dim: #1a3a5c;
+    --text: #8ab4d4;
+    --white: #e8f4ff;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    font-family: 'Share Tech Mono', monospace;
+    color: var(--text);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Scanline overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,245,255,0.015) 2px,
+      rgba(0,245,255,0.015) 4px
+    );
+    pointer-events: none;
+    z-index: 9999;
+  }
+
+  /* Grid noise texture */
+  body::after {
+    content: '';
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.03'/%3E%3C/svg%3E");
+    opacity: 0.4;
+    pointer-events: none;
+    z-index: 9998;
+  }
+
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 32px;
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(180deg, rgba(0,245,255,0.04) 0%, transparent 100%);
+    position: relative;
+  }
+
+  .header::after {
+    content: '';
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--cyan), transparent);
+  }
+
+  .logo {
+    font-family: 'Orbitron', monospace;
+    font-weight: 900;
+    font-size: 18px;
+    color: var(--cyan);
+    text-shadow: 0 0 20px rgba(0,245,255,0.5);
+    letter-spacing: 3px;
+  }
+
+  .logo span { color: var(--white); }
+
+  .header-meta {
+    display: flex;
+    gap: 32px;
+    font-size: 11px;
+    letter-spacing: 1px;
+  }
+
+  .meta-item { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+  .meta-label { color: var(--dim); font-size: 9px; letter-spacing: 2px; }
+  .meta-value { color: var(--cyan); font-size: 13px; }
+
+  .live-dot {
+    display: inline-block;
+    width: 8px; height: 8px;
+    background: var(--red);
+    border-radius: 50%;
+    margin-right: 6px;
+    animation: pulse-red 1s infinite;
+    box-shadow: 0 0 8px var(--red);
+  }
+
+  @keyframes pulse-red {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.8); }
+  }
+
+  .system-status-bar {
+    padding: 10px 32px;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    font-size: 11px;
+    letter-spacing: 2px;
+    border-bottom: 1px solid var(--border);
+    transition: all 0.5s;
+  }
+
+  .system-status-bar.operational { background: rgba(57,255,20,0.05); color: var(--green); }
+  .system-status-bar.degraded { background: rgba(255,204,0,0.08); color: var(--yellow); }
+  .system-status-bar.critical { background: rgba(255,107,53,0.08); color: var(--orange); }
+  .system-status-bar.failure { background: rgba(255,0,51,0.12); color: var(--red); animation: flicker 0.3s infinite; }
+
+  @keyframes flicker {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.7; }
+  }
+
+  .main-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr 360px;
+    grid-template-rows: auto auto 1fr;
+    gap: 1px;
+    background: var(--border);
+    height: calc(100vh - 100px);
+  }
+
+  .panel {
+    background: var(--panel);
+    padding: 20px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .panel-header {
+    font-family: 'Orbitron', monospace;
+    font-size: 10px;
+    letter-spacing: 3px;
+    color: var(--dim);
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  /* REGION CARDS */
+  .region-card {
+    grid-row: 1 / 2;
+    position: relative;
+    transition: all 0.5s;
+  }
+
+  .region-card.dead {
+    background: #030609;
+  }
+
+  .region-card.dead::after {
+    content: 'OFFLINE';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%) rotate(-15deg);
+    font-family: 'Orbitron', monospace;
+    font-size: 42px;
+    font-weight: 900;
+    color: var(--red);
+    opacity: 0.15;
+    letter-spacing: 8px;
+    pointer-events: none;
+  }
+
+  .region-name {
+    font-family: 'Orbitron', monospace;
+    font-size: 22px;
+    font-weight: 700;
+    margin-bottom: 4px;
+    transition: color 0.3s;
+  }
+
+  .region-subtitle {
+    font-size: 11px;
+    color: var(--dim);
+    letter-spacing: 2px;
+    margin-bottom: 20px;
+  }
+
+  .region-stats {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+
+  .stat-box {
+    background: rgba(255,255,255,0.02);
+    border: 1px solid var(--border);
+    padding: 10px 12px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .stat-box::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0;
+    width: 2px; height: 100%;
+  }
+
+  .stat-label { font-size: 9px; letter-spacing: 2px; color: var(--dim); margin-bottom: 4px; }
+  .stat-value { font-size: 20px; font-family: 'Orbitron', monospace; }
+
+  .health-bar {
+    height: 4px;
+    background: var(--border);
+    border-radius: 2px;
+    margin: 12px 0;
+    overflow: hidden;
+  }
+
+  .health-bar-fill {
+    height: 100%;
+    border-radius: 2px;
+    transition: width 0.5s, background 0.5s;
+  }
+
+  .status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    font-size: 10px;
+    letter-spacing: 2px;
+    border-radius: 2px;
+    font-family: 'Orbitron', monospace;
+    font-weight: 700;
+    margin-bottom: 16px;
+  }
+
+  .status-badge.healthy { background: rgba(57,255,20,0.1); color: var(--green); border: 1px solid rgba(57,255,20,0.3); }
+  .status-badge.degraded { background: rgba(255,204,0,0.1); color: var(--yellow); border: 1px solid rgba(255,204,0,0.3); }
+  .status-badge.dead { background: rgba(255,0,51,0.1); color: var(--red); border: 1px solid rgba(255,0,51,0.3); }
+
+  .status-dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    animation: pulse-green 2s infinite;
+  }
+
+  .status-dot.healthy { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  .status-dot.degraded { background: var(--yellow); box-shadow: 0 0 6px var(--yellow); animation: pulse-yellow 0.5s infinite; }
+  .status-dot.dead { background: var(--red); box-shadow: 0 0 6px var(--red); animation: none; }
+
+  @keyframes pulse-green { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+  @keyframes pulse-yellow { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+  .kill-btn {
+    width: 100%;
+    padding: 10px;
+    font-family: 'Orbitron', monospace;
+    font-size: 11px;
+    letter-spacing: 3px;
+    font-weight: 700;
+    cursor: pointer;
+    border: none;
+    transition: all 0.2s;
+    text-transform: uppercase;
+  }
+
+  .kill-btn.active {
+    background: rgba(255,0,51,0.1);
+    color: var(--red);
+    border: 1px solid var(--red);
+  }
+  .kill-btn.active:hover {
+    background: var(--red);
+    color: white;
+    box-shadow: 0 0 20px rgba(255,0,51,0.4);
+  }
+
+  .kill-btn.revive {
+    background: rgba(57,255,20,0.1);
+    color: var(--green);
+    border: 1px solid var(--green);
+  }
+  .kill-btn.revive:hover {
+    background: var(--green);
+    color: black;
+    box-shadow: 0 0 20px rgba(57,255,20,0.4);
+  }
+
+  .kill-btn.dead-btn {
+    background: rgba(255,0,51,0.05);
+    color: rgba(255,0,51,0.4);
+    border: 1px solid rgba(255,0,51,0.2);
+    cursor: not-allowed;
+    animation: flicker 0.5s infinite;
+  }
+
+  .degrade-btn {
+    width: 100%;
+    padding: 8px;
+    font-family: 'Orbitron', monospace;
+    font-size: 10px;
+    letter-spacing: 2px;
+    cursor: pointer;
+    border: 1px solid rgba(255,204,0,0.3);
+    background: rgba(255,204,0,0.05);
+    color: var(--yellow);
+    margin-top: 6px;
+    transition: all 0.2s;
+  }
+
+  .degrade-btn:hover {
+    background: rgba(255,204,0,0.15);
+    box-shadow: 0 0 15px rgba(255,204,0,0.2);
+  }
+
+  /* LATENCY CHART */
+  .chart-area {
+    grid-column: 1 / 4;
+    grid-row: 2 / 3;
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 1px;
+    background: var(--border);
+  }
+
+  .mini-chart { background: var(--panel); padding: 16px 20px; }
+  .mini-chart canvas { width: 100% !important; }
+
+  /* LOG PANEL */
+  .log-panel {
+    grid-column: 4 / 5;
+    grid-row: 1 / 4;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .log-scroll {
+    flex: 1;
+    overflow-y: auto;
+    font-size: 10px;
+    line-height: 1.8;
+  }
+
+  .log-scroll::-webkit-scrollbar { width: 3px; }
+  .log-scroll::-webkit-scrollbar-track { background: transparent; }
+  .log-scroll::-webkit-scrollbar-thumb { background: var(--dim); }
+
+  .log-entry {
+    padding: 6px 10px;
+    border-bottom: 1px solid rgba(10,32,64,0.5);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    transition: all 0.3s;
+    animation: slideIn 0.2s ease;
+  }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateX(10px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  .log-entry.success { border-left: 2px solid; }
+  .log-entry.failed { border-left: 2px solid var(--red); background: rgba(255,0,51,0.04); }
+  .log-entry.critical { border-left: 2px solid var(--red); background: rgba(255,0,51,0.08); animation: flicker 0.3s infinite; }
+
+  .log-top { display: flex; justify-content: space-between; align-items: center; }
+  .log-region { font-size: 9px; letter-spacing: 1px; font-weight: bold; }
+  .log-time { font-size: 9px; color: var(--dim); }
+  .log-detail { font-size: 9px; color: var(--dim); }
+  .log-latency { font-size: 11px; font-family: 'Orbitron', monospace; }
+  .log-error { font-size: 9px; color: var(--red); letter-spacing: 1px; }
+
+  /* BOTTOM STATS */
+  .bottom-stats {
+    grid-column: 1 / 4;
+    grid-row: 3 / 4;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 1px;
+    background: var(--border);
+  }
+
+  .big-stat {
+    background: var(--panel);
+    padding: 20px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .big-stat-value {
+    font-family: 'Orbitron', monospace;
+    font-size: 36px;
+    font-weight: 900;
+    line-height: 1;
+    margin-bottom: 6px;
+    transition: color 0.3s;
+  }
+
+  .big-stat-label { font-size: 9px; letter-spacing: 3px; color: var(--dim); }
+
+  /* CONTROL BAR */
+  .control-bar {
+    position: fixed;
+    bottom: 0; left: 0; right: 0;
+    background: rgba(2,4,8,0.95);
+    border-top: 1px solid var(--border);
+    padding: 10px 32px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    z-index: 100;
+    backdrop-filter: blur(10px);
+  }
+
+  .ctrl-btn {
+    padding: 8px 20px;
+    font-family: 'Orbitron', monospace;
+    font-size: 10px;
+    letter-spacing: 2px;
+    cursor: pointer;
+    border: none;
+    transition: all 0.2s;
+    text-transform: uppercase;
+  }
+
+  .ctrl-btn.start {
+    background: var(--green);
+    color: black;
+    font-weight: 700;
+  }
+
+  .ctrl-btn.start:hover { box-shadow: 0 0 20px rgba(57,255,20,0.5); }
+
+  .ctrl-btn.stop {
+    background: rgba(255,0,51,0.1);
+    color: var(--red);
+    border: 1px solid var(--red);
+  }
+
+  .ctrl-btn.reset {
+    background: rgba(0,245,255,0.1);
+    color: var(--cyan);
+    border: 1px solid var(--cyan);
+  }
+
+  .ctrl-btn:hover { transform: translateY(-1px); }
+
+  .ctrl-label {
+    font-size: 10px;
+    letter-spacing: 2px;
+    color: var(--dim);
+    margin-left: auto;
+  }
+
+  .rps-display {
+    font-family: 'Orbitron', monospace;
+    font-size: 11px;
+    color: var(--cyan);
+  }
+
+  /* Latency sparklines */
+  .sparkline {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 40px;
+    margin-top: 8px;
+  }
+
+  .spark-bar {
+    flex: 1;
+    border-radius: 1px;
+    transition: height 0.3s, background 0.3s;
+    min-height: 2px;
+  }
+
+  /* Globe indicator */
+  .globe-section {
+    display: flex;
+    gap: 12px;
+    margin-top: 12px;
+  }
+
+  .geo-tag {
+    font-size: 9px;
+    letter-spacing: 1px;
+    color: var(--dim);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .geo-dot { width: 5px; height: 5px; border-radius: 50%; }
+
+  /* Traffic flow animation */
+  .traffic-flow {
+    position: absolute;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    pointer-events: none;
+    animation: flow 1s linear forwards;
+    opacity: 0;
+  }
+
+  @keyframes flow {
+    0% { opacity: 1; transform: scale(1); }
+    100% { opacity: 0; transform: scale(0.2); }
+  }
+
+  .region-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    transition: background 0.5s;
+  }
+
+  #card-A::before { background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+  #card-B::before { background: var(--orange); box-shadow: 0 0 10px var(--orange); }
+  #card-C::before { background: var(--green); box-shadow: 0 0 10px var(--green); }
+
+  .region-card.dead::before { background: var(--red); box-shadow: 0 0 10px var(--red); }
+
+  .request-counter-anim {
+    display: inline-block;
+    transition: transform 0.1s;
+  }
+
+  .bump { animation: bump 0.1s ease; }
+  @keyframes bump { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.15); } }
+
+  .failure-overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(255,0,51,0.05);
+    pointer-events: none;
+    z-index: 500;
+    opacity: 0;
+    transition: opacity 0.5s;
+  }
+
+  .failure-overlay.active { opacity: 1; animation: failFlash 0.5s infinite; }
+  @keyframes failFlash { 0%, 100% { opacity: 0.05; } 50% { opacity: 0.12; } }
+</style>
+</head>
+<body>
+
+<div class="failure-overlay" id="failureOverlay"></div>
+
+<div class="header">
+  <div class="logo">CLOUD<span>OPS</span> INFRASTRUCTURE MONITOR</div>
+  <div class="header-meta">
+    <div class="meta-item">
+      <span class="meta-label">STATUS</span>
+      <span class="meta-value"><span class="live-dot"></span>LIVE</span>
+    </div>
+    <div class="meta-item">
+      <span class="meta-label">UPTIME</span>
+      <span class="meta-value" id="uptime">00:00:00</span>
+    </div>
+    <div class="meta-item">
+      <span class="meta-label">TIME UTC</span>
+      <span class="meta-value" id="clock">--:--:--</span>
+    </div>
+  </div>
+</div>
+
+<div class="system-status-bar operational" id="systemStatusBar">
+  <span>◈ SYSTEM STATUS:</span>
+  <span id="systemStatusText" style="font-weight:bold; letter-spacing:3px;">INITIALIZING...</span>
+  <span style="margin-left:auto; font-size:10px;" id="statusDetail">Connecting to regions...</span>
+</div>
+
+<div class="main-grid" style="height: calc(100vh - 148px);">
+
+  <!-- REGION A -->
+  <div class="panel region-card" id="card-A">
+    <div class="panel-header">
+      <span>REGION — A</span>
+      <span style="color:var(--cyan); font-size:9px;" id="uptime-A">UP 0s</span>
+    </div>
+    <div class="region-name" id="name-A" style="color:var(--cyan)">us-east-1</div>
+    <div class="region-subtitle">📍 Virginia, USA · Availability Zone: use1-az1</div>
+    <div class="status-badge healthy" id="badge-A">
+      <div class="status-dot healthy" id="dot-A"></div>
+      <span id="status-text-A">OPERATIONAL</span>
+    </div>
+    <div class="region-stats">
+      <div class="stat-box">
+        <div class="stat-label">REQUESTS</div>
+        <div class="stat-value" id="req-A" style="color:var(--cyan)">0</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">AVG LATENCY</div>
+        <div class="stat-value" id="lat-A" style="color:var(--cyan)">--</div>
+      </div>
+    </div>
+    <div class="health-bar">
+      <div class="health-bar-fill" id="healthbar-A" style="width:100%; background:var(--cyan)"></div>
+    </div>
+    <div class="sparkline" id="spark-A"></div>
+    <div class="globe-section">
+      <div class="geo-tag"><div class="geo-dot" style="background:var(--cyan)"></div>3 AZs Active</div>
+      <div class="geo-tag">⚡ 2× Power Feed</div>
+      <div class="geo-tag">🌊 Fiber: NYC·LON</div>
+    </div>
+    <div style="margin-top:16px; display:flex; flex-direction:column; gap:6px;">
+      <button class="kill-btn active" id="killbtn-A" onclick="killRegion('A')">⚠ TERMINATE REGION A</button>
+      <button class="degrade-btn" id="degradebtn-A" onclick="degradeRegion('A')">⚡ SIMULATE HIGH LOAD</button>
+    </div>
+  </div>
+
+  <!-- REGION B -->
+  <div class="panel region-card" id="card-B">
+    <div class="panel-header">
+      <span>REGION — B</span>
+      <span style="color:var(--orange); font-size:9px;" id="uptime-B">UP 0s</span>
+    </div>
+    <div class="region-name" id="name-B" style="color:var(--orange)">eu-west-2</div>
+    <div class="region-subtitle">📍 London, UK · Availability Zone: euw2-az1</div>
+    <div class="status-badge healthy" id="badge-B">
+      <div class="status-dot healthy" id="dot-B"></div>
+      <span id="status-text-B">OPERATIONAL</span>
+    </div>
+    <div class="region-stats">
+      <div class="stat-box">
+        <div class="stat-label">REQUESTS</div>
+        <div class="stat-value" id="req-B" style="color:var(--orange)">0</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">AVG LATENCY</div>
+        <div class="stat-value" id="lat-B" style="color:var(--orange)">--</div>
+      </div>
+    </div>
+    <div class="health-bar">
+      <div class="health-bar-fill" id="healthbar-B" style="width:100%; background:var(--orange)"></div>
+    </div>
+    <div class="sparkline" id="spark-B"></div>
+    <div class="globe-section">
+      <div class="geo-tag"><div class="geo-dot" style="background:var(--orange)"></div>3 AZs Active</div>
+      <div class="geo-tag">⚡ 2× Power Feed</div>
+      <div class="geo-tag">🌊 Fiber: AMS·FRA</div>
+    </div>
+    <div style="margin-top:16px; display:flex; flex-direction:column; gap:6px;">
+      <button class="kill-btn active" id="killbtn-B" onclick="killRegion('B')">⚠ TERMINATE REGION B</button>
+      <button class="degrade-btn" id="degradebtn-B" onclick="degradeRegion('B')">⚡ SIMULATE HIGH LOAD</button>
+    </div>
+  </div>
+
+  <!-- REGION C -->
+  <div class="panel region-card" id="card-C">
+    <div class="panel-header">
+      <span>REGION — C</span>
+      <span style="color:var(--green); font-size:9px;" id="uptime-C">UP 0s</span>
+    </div>
+    <div class="region-name" id="name-C" style="color:var(--green)">ap-southeast-1</div>
+    <div class="region-subtitle">📍 Singapore · Availability Zone: apse1-az1</div>
+    <div class="status-badge healthy" id="badge-C">
+      <div class="status-dot healthy" id="dot-C"></div>
+      <span id="status-text-C">OPERATIONAL</span>
+    </div>
+    <div class="region-stats">
+      <div class="stat-box">
+        <div class="stat-label">REQUESTS</div>
+        <div class="stat-value" id="req-C" style="color:var(--green)">0</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">AVG LATENCY</div>
+        <div class="stat-value" id="lat-C" style="color:var(--green)">--</div>
+      </div>
+    </div>
+    <div class="health-bar">
+      <div class="health-bar-fill" id="healthbar-C" style="width:100%; background:var(--green)"></div>
+    </div>
+    <div class="sparkline" id="spark-C"></div>
+    <div class="globe-section">
+      <div class="geo-tag"><div class="geo-dot" style="background:var(--green)"></div>3 AZs Active</div>
+      <div class="geo-tag">⚡ 2× Power Feed</div>
+      <div class="geo-tag">🌊 Fiber: HKG·SYD</div>
+    </div>
+    <div style="margin-top:16px; display:flex; flex-direction:column; gap:6px;">
+      <button class="kill-btn active" id="killbtn-C" onclick="killRegion('C')">⚠ TERMINATE REGION C</button>
+      <button class="degrade-btn" id="degradebtn-C" onclick="degradeRegion('C')">⚡ SIMULATE HIGH LOAD</button>
+    </div>
+  </div>
+
+  <!-- LOG PANEL -->
+  <div class="panel log-panel" style="grid-row: 1 / 4; grid-column: 4;">
+    <div class="panel-header" style="margin-bottom:8px;">
+      <span>REQUEST LOG</span>
+      <span id="log-count" style="color:var(--cyan)">0 EVENTS</span>
+    </div>
+    <div class="log-scroll" id="logScroll"></div>
+  </div>
+
+  <!-- MINI CHARTS -->
+  <div class="panel mini-chart" style="grid-row:2; grid-column:1;">
+    <div class="panel-header"><span>LATENCY TREND — us-east-1</span></div>
+    <canvas id="chart-A" height="60"></canvas>
+  </div>
+  <div class="panel mini-chart" style="grid-row:2; grid-column:2;">
+    <div class="panel-header"><span>LATENCY TREND — eu-west-2</span></div>
+    <canvas id="chart-B" height="60"></canvas>
+  </div>
+  <div class="panel mini-chart" style="grid-row:2; grid-column:3;">
+    <div class="panel-header"><span>LATENCY TREND — ap-southeast-1</span></div>
+    <canvas id="chart-C" height="60"></canvas>
+  </div>
+
+  <!-- BOTTOM STATS -->
+  <div class="big-stat" style="grid-row:3; grid-column:1;">
+    <div class="big-stat-value" id="stat-total" style="color:var(--cyan)">0</div>
+    <div class="big-stat-label">TOTAL REQUESTS</div>
+  </div>
+  <div class="big-stat" style="grid-row:3; grid-column:2;">
+    <div class="big-stat-value" id="stat-success" style="color:var(--green)">100%</div>
+    <div class="big-stat-label">SUCCESS RATE</div>
+  </div>
+  <div class="big-stat" style="grid-row:3; grid-column:3;">
+    <div class="big-stat-value" id="stat-failed" style="color:var(--red)">0</div>
+    <div class="big-stat-label">FAILED REQUESTS</div>
+  </div>
+
+</div>
+
+<div class="control-bar">
+  <button class="ctrl-btn start" id="startBtn" onclick="startTraffic()">▶ START TRAFFIC</button>
+  <button class="ctrl-btn stop" onclick="stopTraffic()">■ STOP</button>
+  <button class="ctrl-btn reset" onclick="resetAll()">↺ RESET ALL</button>
+  <div class="rps-display" id="rpsDisplay">RPS: 0</div>
+  <span class="ctrl-label">
+    LB: <span id="lbUrl" style="color:var(--cyan)">localhost:8080</span> &nbsp;|&nbsp;
+    FLASK + DOCKER DEMO &nbsp;|&nbsp;
+    ROUND-ROBIN LOAD BALANCER
+  </span>
+</div>
+
+<script>
+const LB_URL = 'http://localhost:8080';
+let trafficInterval = null;
+let statusInterval = null;
+let rpsCount = 0;
+let rpsInterval = null;
+let logCount = 0;
+
+const latencyHistory = { A: [], B: [], C: [] };
+const COLORS = { A: '#00f5ff', B: '#ff6b35', C: '#39ff14' };
+const MAX_HISTORY = 30;
+
+// Canvas charts
+const charts = {};
+['A','B','C'].forEach(r => {
+  charts[r] = { canvas: document.getElementById('chart-'+r), data: [] };
+});
+
+function drawChart(regionId) {
+  const { canvas, data } = charts[regionId];
+  const ctx = canvas.getContext('2d');
+  const w = canvas.offsetWidth || 320;
+  const h = canvas.height;
+  canvas.width = w;
+
+  ctx.clearRect(0, 0, w, h);
+
+  if (data.length < 2) return;
+
+  const max = Math.max(...data, 100);
+  const min = 0;
+
+  // Grid lines
+  ctx.strokeStyle = 'rgba(10,32,64,0.8)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = (i / 4) * h;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+
+  // Fill gradient
+  const color = COLORS[regionId];
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, color + '40');
+  grad.addColorStop(1, color + '00');
+
+  ctx.beginPath();
+  data.forEach((v, i) => {
+    const x = (i / (data.length - 1)) * w;
+    const y = h - ((v - min) / (max - min)) * h;
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  });
+  ctx.lineTo(w, h);
+  ctx.lineTo(0, h);
+  ctx.closePath();
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Line
+  ctx.beginPath();
+  data.forEach((v, i) => {
+    const x = (i / (data.length - 1)) * w;
+    const y = h - ((v - min) / (max - min)) * h;
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 8;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Latest value
+  const latest = data[data.length - 1];
+  ctx.fillStyle = color;
+  ctx.font = '10px Share Tech Mono';
+  ctx.fillText(`${latest.toFixed(0)}ms`, w - 40, 14);
+}
+
+async function fetchStatus() {
+  try {
+    const res = await fetch(`${LB_URL}/status`);
+    const data = await res.json();
+    updateDashboard(data);
+  } catch(e) {
+    setSystemStatus('DISCONNECTED', 'Cannot reach load balancer — is Docker running?', 'failure');
+  }
+}
+
+function updateDashboard(data) {
+  // System status
+  const ss = data.system_status;
+  let cls = 'operational', label = '◈ ALL SYSTEMS NOMINAL', detail = `${data.healthy_regions}/3 REGIONS ONLINE`;
+
+  if (ss === 'DEGRADED') {
+    cls = 'degraded'; label = '⚠ SYSTEM DEGRADED';
+    detail = `${data.healthy_regions}/3 REGIONS — REDUNDANCY REDUCED`;
+  } else if (ss === 'CRITICAL') {
+    cls = 'critical'; label = '⛔ CRITICAL — SINGLE REGION REMAINING';
+    detail = `1/3 REGIONS — ONE MORE FAILURE = TOTAL COLLAPSE`;
+  } else if (ss === 'TOTAL_FAILURE') {
+    cls = 'failure'; label = '💀 TOTAL SYSTEM FAILURE';
+    detail = 'ALL REGIONS OFFLINE — SERVICE UNAVAILABLE';
+    document.getElementById('failureOverlay').classList.add('active');
+  } else {
+    document.getElementById('failureOverlay').classList.remove('active');
+  }
+
+  setSystemStatus(label, detail, cls);
+
+  // Global stats
+  document.getElementById('stat-total').textContent = data.total_requests.toLocaleString();
+  const sr = data.success_rate;
+  const srEl = document.getElementById('stat-success');
+  srEl.textContent = sr + '%';
+  srEl.style.color = sr > 95 ? 'var(--green)' : sr > 70 ? 'var(--yellow)' : 'var(--red)';
+  const failEl = document.getElementById('stat-failed');
+  failEl.textContent = data.failed_requests;
+  failEl.style.color = data.failed_requests > 0 ? 'var(--red)' : 'var(--green)';
+
+  // Per-region
+  Object.entries(data.regions).forEach(([rid, region]) => {
+    updateRegion(rid, region);
+  });
+
+  // Log
+  if (data.recent_log && data.recent_log.length > 0) {
+    const newEntries = data.recent_log.slice(0, 5);
+    newEntries.forEach(entry => addLogEntry(entry));
+  }
+}
+
+function updateRegion(rid, region) {
+  const alive = region.alive;
+  const card = document.getElementById('card-' + rid);
+  const badge = document.getElementById('badge-' + rid);
+  const dot = document.getElementById('dot-' + rid);
+  const statusText = document.getElementById('status-text-' + rid);
+  const killBtn = document.getElementById('killbtn-' + rid);
+  const healthbar = document.getElementById('healthbar-' + rid);
+  const color = COLORS[rid];
+
+  if (!alive) {
+    card.classList.add('dead');
+    badge.className = 'status-badge dead';
+    dot.className = 'status-dot dead';
+    statusText.textContent = 'OFFLINE';
+    killBtn.className = 'kill-btn dead-btn';
+    killBtn.textContent = '💀 REGION DESTROYED';
+    killBtn.onclick = null;
+    healthbar.style.width = '0%';
+    healthbar.style.background = 'var(--red)';
+    document.getElementById('lat-' + rid).textContent = '—';
+
+    // Add dead data to chart
+    charts[rid].data.push(0);
+    if (charts[rid].data.length > MAX_HISTORY) charts[rid].data.shift();
+    drawChart(rid);
+  } else {
+    card.classList.remove('dead');
+
+    // If it was revived, update button
+    if (killBtn.textContent.includes('DESTROYED')) {
+      killBtn.className = 'kill-btn active';
+      killBtn.textContent = `⚠ TERMINATE REGION ${rid}`;
+      killBtn.onclick = () => killRegion(rid);
+    }
+    healthbar.style.width = '100%';
+    healthbar.style.background = color;
+    badge.className = 'status-badge healthy';
+    dot.className = 'status-dot healthy';
+    statusText.textContent = 'OPERATIONAL';
+  }
+}
+
+let lastLogIds = new Set();
+
+function addLogEntry(entry) {
+  const id = `${entry.id}-${entry.region_id}-${entry.timestamp}`;
+  if (lastLogIds.has(id)) return;
+  lastLogIds.add(id);
+  if (lastLogIds.size > 200) lastLogIds = new Set([...lastLogIds].slice(-100));
+
+  logCount++;
+  document.getElementById('log-count').textContent = logCount + ' EVENTS';
+
+  const scroll = document.getElementById('logScroll');
+  const div = document.createElement('div');
+
+  if (entry.error && entry.error.includes('ALL REGIONS')) {
+    div.className = 'log-entry critical';
+    div.innerHTML = `
+      <div class="log-top">
+        <span class="log-region" style="color:var(--red)">⚠ TOTAL FAILURE</span>
+        <span class="log-time">${new Date(entry.timestamp).toLocaleTimeString()}</span>
+      </div>
+      <div class="log-error">${entry.error}</div>
+    `;
+  } else if (!entry.success) {
+    div.className = 'log-entry failed';
+    div.innerHTML = `
+      <div class="log-top">
+        <span class="log-region" style="color:var(--red)">✗ REGION-${entry.region_id || '?'} FAILED</span>
+        <span class="log-time">${new Date(entry.timestamp).toLocaleTimeString()}</span>
+      </div>
+      <div class="log-error">${entry.error || 'Connection refused'}</div>
+    `;
+  } else {
+    const color = COLORS[entry.region_id] || '#fff';
+    const lat = entry.latency_ms;
+    const latColor = lat < 50 ? 'var(--green)' : lat < 150 ? 'var(--yellow)' : 'var(--red)';
+    div.className = 'log-entry success';
+    div.style.borderLeftColor = color;
+    div.innerHTML = `
+      <div class="log-top">
+        <span class="log-region" style="color:${color}">✓ ${entry.region_name || 'REGION-' + entry.region_id}</span>
+        <span class="log-latency" style="color:${latColor}">${lat?.toFixed(0)}ms</span>
+      </div>
+      <div class="log-detail">${entry.city || ''} · REQ #${entry.id}</div>
+    `;
+
+    // Update latency chart
+    if (entry.region_id && lat) {
+      charts[entry.region_id].data.push(lat);
+      if (charts[entry.region_id].data.length > MAX_HISTORY) charts[entry.region_id].data.shift();
+      drawChart(entry.region_id);
+
+      // Update stat
+      const latEl = document.getElementById('lat-' + entry.region_id);
+      if (latEl) { latEl.textContent = lat.toFixed(0) + 'ms'; }
+      const reqEl = document.getElementById('req-' + entry.region_id);
+      if (reqEl) { reqEl.textContent = (parseInt(reqEl.textContent) || 0) + 1; }
+    }
+  }
+
+  scroll.insertBefore(div, scroll.firstChild);
+  while (scroll.children.length > 100) scroll.removeChild(scroll.lastChild);
+}
+
+function setSystemStatus(label, detail, cls) {
+  const bar = document.getElementById('systemStatusBar');
+  bar.className = 'system-status-bar ' + cls;
+  document.getElementById('systemStatusText').textContent = label;
+  document.getElementById('statusDetail').textContent = detail;
+}
+
+async function killRegion(rid) {
+  try {
+    await fetch(`${LB_URL}/kill/${rid}`, { method: 'POST' });
+    // Immediately update UI
+    const card = document.getElementById('card-' + rid);
+    card.classList.add('dead');
+    const killBtn = document.getElementById('killbtn-' + rid);
+    killBtn.className = 'kill-btn dead-btn';
+    killBtn.textContent = '💀 REGION DESTROYED';
+    killBtn.onclick = () => reviveRegion(rid);
+
+    // Replace with revive after 1s
+    setTimeout(() => {
+      killBtn.className = 'kill-btn revive';
+      killBtn.textContent = '↺ REVIVE REGION ' + rid;
+      killBtn.onclick = () => reviveRegion(rid);
+    }, 1000);
+  } catch(e) {
+    alert('Cannot reach load balancer. Make sure Docker is running.');
+  }
+}
+
+async function reviveRegion(rid) {
+  try {
+    await fetch(`${LB_URL}/revive/${rid}`, { method: 'POST' });
+    const card = document.getElementById('card-' + rid);
+    card.classList.remove('dead');
+    const killBtn = document.getElementById('killbtn-' + rid);
+    killBtn.className = 'kill-btn active';
+    killBtn.textContent = `⚠ TERMINATE REGION ${rid}`;
+    killBtn.onclick = () => killRegion(rid);
+    document.getElementById('failureOverlay').classList.remove('active');
+  } catch(e) {}
+}
+
+async function degradeRegion(rid) {
+  try {
+    await fetch(`${LB_URL}/degrade/${rid}`, { method: 'POST' });
+    const btn = document.getElementById('degradebtn-' + rid);
+    btn.textContent = '⚡ HIGH LOAD ACTIVE';
+    btn.style.color = 'var(--red)';
+    btn.style.borderColor = 'var(--red)';
+  } catch(e) {}
+}
+
+async function startTraffic() {
+  if (trafficInterval) return;
+  document.getElementById('startBtn').textContent = '▶ TRAFFIC RUNNING';
+  document.getElementById('startBtn').style.background = 'var(--cyan)';
+
+  // Send requests at 2/sec
+  trafficInterval = setInterval(async () => {
+    try {
+      await fetch(`${LB_URL}/request`);
+      rpsCount++;
+    } catch(e) {}
+  }, 500);
+
+  rpsInterval = setInterval(() => {
+    document.getElementById('rpsDisplay').textContent = `RPS: ${rpsCount * 2}`;
+    rpsCount = 0;
+  }, 500);
+}
+
+function stopTraffic() {
+  clearInterval(trafficInterval);
+  clearInterval(rpsInterval);
+  trafficInterval = null;
+  document.getElementById('startBtn').textContent = '▶ START TRAFFIC';
+  document.getElementById('startBtn').style.background = 'var(--green)';
+  document.getElementById('rpsDisplay').textContent = 'RPS: 0';
+  rpsCount = 0;
+}
+
+async function resetAll() {
+  stopTraffic();
+  try {
+    await fetch(`${LB_URL}/reset`, { method: 'POST' });
+  } catch(e) {}
+
+  ['A','B','C'].forEach(rid => {
+    const card = document.getElementById('card-' + rid);
+    card.classList.remove('dead');
+    const killBtn = document.getElementById('killbtn-' + rid);
+    killBtn.className = 'kill-btn active';
+    killBtn.textContent = `⚠ TERMINATE REGION ${rid}`;
+    killBtn.onclick = () => killRegion(rid);
+    document.getElementById('healthbar-' + rid).style.width = '100%';
+    document.getElementById('healthbar-' + rid).style.background = COLORS[rid];
+    document.getElementById('lat-' + rid).textContent = '--';
+    document.getElementById('req-' + rid).textContent = '0';
+    const dBtn = document.getElementById('degradebtn-' + rid);
+    dBtn.textContent = '⚡ SIMULATE HIGH LOAD';
+    dBtn.style.color = 'var(--yellow)';
+    dBtn.style.borderColor = 'rgba(255,204,0,0.3)';
+    charts[rid].data = [];
+    drawChart(rid);
+  });
+
+  document.getElementById('logScroll').innerHTML = '';
+  logCount = 0;
+  lastLogIds = new Set();
+  document.getElementById('stat-total').textContent = '0';
+  document.getElementById('stat-success').textContent = '100%';
+  document.getElementById('stat-failed').textContent = '0';
+  document.getElementById('failureOverlay').classList.remove('active');
+  setSystemStatus('◈ ALL SYSTEMS NOMINAL', '3/3 REGIONS ONLINE', 'operational');
+}
+
+// Clock
+function updateClock() {
+  const now = new Date();
+  document.getElementById('clock').textContent = now.toUTCString().split(' ')[4];
+}
+
+let startTs = Date.now();
+function updateUptime() {
+  const s = Math.floor((Date.now() - startTs) / 1000);
+  const h = String(Math.floor(s/3600)).padStart(2,'0');
+  const m = String(Math.floor((s%3600)/60)).padStart(2,'0');
+  const sec = String(s%60).padStart(2,'0');
+  document.getElementById('uptime').textContent = `${h}:${m}:${sec}`;
+}
+
+// Init
+setInterval(updateClock, 1000);
+setInterval(updateUptime, 1000);
+setInterval(fetchStatus, 1500);
+updateClock();
+fetchStatus();
+
+// Draw empty charts
+['A','B','C'].forEach(r => drawChart(r));
+
+// Resize charts on window resize
+window.addEventListener('resize', () => ['A','B','C'].forEach(r => drawChart(r)));
+</script>
+</body>
+</html>
